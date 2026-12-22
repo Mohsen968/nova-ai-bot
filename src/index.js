@@ -109,7 +109,7 @@ const history=[];
 function addBubble(role,text){const welcome=document.getElementById('welcome');if(welcome)welcome.remove();const el=document.createElement('div');el.className='bubble '+role;el.textContent=text;messagesEl.appendChild(el);messagesEl.scrollTop=messagesEl.scrollHeight;return el;}
 form.addEventListener('submit',async e=>{e.preventDefault();const text=input.value.trim();if(!text||send.disabled)return;input.value='';history.push({role:'user',content:text});addBubble('user',text);send.disabled=true;typing.hidden=false;
 try{const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:history.slice(-12)})});const data=await r.json();if(!r.ok)throw new Error(data.error||'خطای نامشخص');history.push({role:'assistant',content:data.answer});addBubble('assistant',data.answer);}
-catch(err){addBubble('assistant','خطا: '+err.message+'\nلطفاً کمی بعد دوباره تلاش کن.');history.pop();}
+catch(err){addBubble('assistant','خطا: '+err.message+'\\nلطفاً کمی بعد دوباره تلاش کن.');history.pop();}
 finally{typing.hidden=true;send.disabled=false;input.focus();}
 });
 input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();form.requestSubmit();}});
