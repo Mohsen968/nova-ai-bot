@@ -74,9 +74,24 @@ export default {
           max_tokens: 600,
           temperature: 0.6
         });
-        const answer = result?.response;
-        if (typeof answer !== "string" || !answer.trim()) {
-          return json({ error: "مدل فعلاً پاسخ قابل‌استفاده نداد. دوباره تلاش کن." }, 502);
+        // Cloudflare chat models return OpenAI-compatible choices[0].message.content.
+        // Keep response as a fallback for older text-generation response shapes.
+        const rawAnswer =
+          result?.choices?.[0]?.message?.content ??
+          result?.response ??
+          result?.output_text ??
+          "";
+        const answer = typeof rawAnswer === "string"
+          ? rawAnswer
+          : Array.isArray(rawAnswer)
+            ? rawAnswer.map((part) => part?.text || "").join("")
+            : "";
+        if (!answer.trim()) {
+          console.error("NOVA empty model response", JSON.stringify({
+            keys: result && typeof result === "object" ? Object.keys(result) : [],
+            choiceCount: Array.isArray(result?.choices) ? result.choices.length : 0
+          }));
+          return json({ error: "مدل پاسخ متنی برنگرداند. لطفاً دوباره تلاش کن." }, 502);
         }
         return json({ answer: answer.trim(), model: MODEL });
       } catch (error) {
