@@ -60,7 +60,7 @@ const html = `<!doctype html>
 </style></head>
 <body><main class="app">
 <header class="top"><div class="logo">N</div><div><div class="brand">NOVA</div><div class="sub">دستیار هوشمند شخصی • حافظه دائمی</div></div><div class="online"><span class="dot"></span> آنلاین</div></header>
-<div class="toolbar"><select id="conversation" aria-label="گفتگوهای قبلی"></select><button id="newChat" type="button">＋ گفتگوی جدید</button></div>
+<div class="toolbar"><select id="conversation" aria-label="گفتگوهای قبلی"></select><button id="diagnose" type="button">آزمایش اتصال</button><button id="newChat" type="button">＋ گفتگوی جدید</button></div>
 <section class="messages" id="messages"><div class="welcome" id="welcome"><strong>سلام، من NOVA هستم</strong>گفتگوهایت ذخیره می‌شوند؛ هر وقت برگشتی ادامه می‌دهیم.</div></section>
 <div class="typing" id="typing" hidden>نووا در حال فکر کردن است...</div>
 <form class="composer" id="form"><textarea id="input" rows="1" maxlength="1600" placeholder="پیامت را بنویس..." required></textarea><button class="send" id="send" aria-label="ارسال">➤</button></form>
@@ -80,7 +80,7 @@ async function loadConversations(selectId){const data=await api('/api/conversati
 async function newConversation(){const d=await api('/api/conversations',{method:'POST',body:JSON.stringify({token})});conversationId=d.id;await loadConversations(conversationId);input.focus();}
 async function loadHistory(){clearMessages();const d=await api('/api/history?token='+encodeURIComponent(token)+'&id='+encodeURIComponent(conversationId));for(const m of d.messages)addBubble(m.role,m.content);}
 conversationSelect.addEventListener('change',async()=>{conversationId=conversationSelect.value;try{await loadHistory();}catch(e){addBubble('assistant','خطا: '+e.message);}});
-$('newChat').addEventListener('click',async()=>{try{await newConversation();}catch(e){addBubble('assistant','خطا: '+e.message);}});
+$('newChat').addEventListener('click',async()=>{try{await newConversation();}catch(e){addBubble('assistant','خطا: '+e.message);}});\n$('diagnose').addEventListener('click',async()=>{const b=$('diagnose');b.disabled=true;b.textContent='در حال آزمایش...';try{const d=await api('/api/diagnostics',{method:'POST',body:JSON.stringify({token})});addBubble('assistant','نتیجه آزمایش اتصال:\nپایگاه‌داده: '+d.database+'\nهوش مصنوعی: '+d.ai+'\nمدل: '+d.model+'\nنمونه پاسخ: '+d.sample);}catch(e){addBubble('assistant','آزمایش ناموفق بود:\n'+e.message);}finally{b.disabled=false;b.textContent='آزمایش اتصال';}});
 form.addEventListener('submit',async e=>{e.preventDefault();const text=input.value.trim();if(!text||send.disabled)return;const pendingBubble=addBubble('user',text);send.disabled=true;typing.hidden=false;try{const d=await api('/api/chat',{method:'POST',body:JSON.stringify({token,conversationId,message:text})});addBubble('assistant',d.answer);input.value='';try{await loadConversations(conversationId);}catch(refreshError){addBubble('assistant','پاسخ دریافت شد؛ فقط فهرست گفتگوها تازه نشد. صفحه را بعداً بازخوانی کن.');}}catch(err){if(pendingBubble.isConnected)pendingBubble.remove();addBubble('assistant','پیامت ارسال نشد و در کادر ورودی نگه داشته شد.\nعلت: '+err.message+'\nبعد از رفع خطا دوباره ارسال کن.');}finally{typing.hidden=true;send.disabled=false;input.focus();}});
 input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();form.requestSubmit();}});
 loadConversations().catch(e=>{clearMessages();addBubble('assistant','راه‌اندازی حافظه با خطا روبه‌رو شد: '+e.message+'\nاتصال D1 با نام DB را بررسی کن.');});
@@ -98,6 +98,34 @@ export default {
 
       if (request.method === "GET" && url.pathname === "/api/health") {
         return json({ app: "NOVA", status: "online", ai: Boolean(env.AI), memory: true, model: MODEL });
+      }
+
+      if (request.method === "POST" && url.pathname === "/api/diagnostics") {
+        let body; try { body = await request.json(); } catch { return json({ error: "درخواست نامعتبر است." }, 400); }
+        if (!validToken(body.token)) return json({ error: "شناسه حافظه نامعتبر است." }, 400);
+        if (!allowed(request)) return json({ error: "محدودیت موقت درخواست؛ یک دقیقه دیگر تلاش کن." }, 429);
+        let stage = "database";
+        try {
+          const hash = await ownerHash(body.token);
+          await env.DB.prepare("SELECT COUNT(*) AS total FROM conversations WHERE owner_hash = ?").bind(hash).first();
+          stage = "ai";
+          const result = await env.AI.run(MODEL, {
+            messages: [
+              { role: "system", content: "Reply with one short Persian word." },
+              { role: "user", content: "فقط بنویس: آماده" }
+            ],
+            max_completion_tokens: 80,
+            temperature: 0.2
+          });
+          const raw = result?.choices?.[0]?.message?.content ?? result?.response ?? result?.output_text ?? "";
+          const sample = typeof raw === "string" ? raw : Array.isArray(raw) ? raw.map(p => p?.text || "").join("") : "";
+          if (!sample.trim()) throw new Error("مدل پاسخ متنی برنگرداند؛ ساختار خروجی: " + Object.keys(result || {}).join(", "));
+          return json({ ok: true, database: "OK", ai: "OK", model: MODEL, sample: sample.trim().slice(0, 120) });
+        } catch (error) {
+          console.error("NOVA diagnostics error", stage, error);
+          const detail = String(error?.message || error || "خطای نامشخص").slice(0, 500);
+          return json({ error: "مرحله " + stage + " ناموفق بود: " + detail }, 503);
+        }
       }
 
       if (request.method === "GET" && url.pathname === "/api/conversations") {
@@ -164,7 +192,8 @@ export default {
           return json({ answer: answer.trim(), model: MODEL });
         } catch (error) {
           console.error("NOVA AI error", error);
-          return json({ error: "ارتباط با مدل برقرار نشد؛ ممکن است سهمیه رایگان امروز تمام شده باشد." }, 503);
+          const detail = String(error?.message || error || "خطای نامشخص").slice(0, 500);
+          return json({ error: "خطای واقعی Workers AI: " + detail }, 503);
         }
       }
       return json({ error: "Not found" }, 404);
